@@ -25,14 +25,33 @@ func main() {
 	defer conn.Close()
 	fmt.Println("Peril game server connected to RabbitMQ!")
 
-	queueName := routing.PauseKey + "." + username
+	gs := gamelogic.NewGameState(username)
+	queueName := routing.PauseKey + "." + gs.GetUsername()
+	if err := pubsub.SubscribeJSON(
+		conn,
+		routing.ExchangePerilDirect,
+		queueName,
+		routing.PauseKey,
+		pubsub.Transient,
+		handlerPause(gs),
+	); err != nil {
+		log.Fatalf("could not subscribe to pause messages: %v", err)
+	}
 
-	_, _, err = pubsub.DeclareAndBind(conn, routing.ExchangePerilDirect, queueName, routing.PauseKey, pubsub.Transient)
-	if err != nil {
+	moveQueueName := routing.ArmyMovesPrefix + "." + gs.GetUsername()
+	routingKey := routing.ArmyMovesPrefix + "." + "*"
+
+	if err = pubsub.SubscribeJSON(conn, routing.ExchangePerilTopic, moveQueueName, routingKey, pubsub.Transient, handlerMove(gs)); err != nil {
 		log.Fatalf("could not create channel and queue: %v", err)
 	}
 
-	gs := gamelogic.NewGameState(username)
+	publishCh, err := conn.Channel()
+	if err != nil {
+		log.Fatalf("could not open move publishing channel: %v", err)
+	}
+	defer publishCh.Close()
+
+	moveRoutingKey := routing.ArmyMovesPrefix + "." + gs.GetUsername()
 
 	for {
 		words := gamelogic.GetInput()
@@ -41,12 +60,22 @@ func main() {
 		}
 		switch words[0] {
 		case "move":
-			_, err := gs.CommandMove(words)
+			move, err := gs.CommandMove(words)
 			if err != nil {
 				fmt.Println(err)
 				continue
 			}
 
+			if err := pubsub.PublishJSON(
+				publishCh,
+				routing.ExchangePerilTopic,
+				moveRoutingKey,
+				move,
+			); err != nil {
+				fmt.Printf("Moved locally, but failed to publish the move: %v\n", err)
+			}
+
+			fmt.Println("Move published successfully")
 		case "spawn":
 			err = gs.CommandSpawn(words)
 			if err != nil {
@@ -66,5 +95,18 @@ func main() {
 			fmt.Println("unknown command")
 		}
 	}
+}
 
+func handlerPause(gs *gamelogic.GameState) func(routing.PlayingState) {
+	return func(ps routing.PlayingState) {
+		defer fmt.Print("> ")
+		gs.HandlePause(ps)
+	}
+}
+
+func handlerMove(gs *gamelogic.GameState) func(gamelogic.ArmyMove) {
+	return func(move gamelogic.ArmyMove) {
+		defer fmt.Print("> ")
+		gs.HandleMove(move)
+	}
 }
