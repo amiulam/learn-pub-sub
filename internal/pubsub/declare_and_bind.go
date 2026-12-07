@@ -22,7 +22,9 @@ func DeclareAndBind(conn *amqp.Connection, exchange, queueName, key string, queu
 	autoDelete := queueType == Transient
 	exclusive := queueType == Transient
 
-	queue, err := newChan.QueueDeclare(queueName, durable, autoDelete, exclusive, false, nil)
+	queue, err := newChan.QueueDeclare(queueName, durable, autoDelete, exclusive, false, amqp.Table{
+		"x-dead-letter-exchange": "peril_dlx",
+	})
 	if err != nil {
 		_ = newChan.Close()
 		return nil, amqp.Queue{}, fmt.Errorf("declare queue %q: %w", queueName, err)

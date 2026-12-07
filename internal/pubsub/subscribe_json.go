@@ -8,13 +8,21 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
+type AckType string
+
+const (
+	Ack         AckType = "ack"
+	NackRequeue AckType = "nack_requeue"
+	NackDiscard AckType = "nack_discard"
+)
+
 func SubscribeJSON[T any](
 	conn *amqp.Connection,
 	exchange,
 	queueName,
 	key string,
 	queueType SimpleQueueType,
-	handler func(T),
+	handler func(T) AckType,
 ) error {
 	ch, queue, err := DeclareAndBind(conn, exchange, queueName, key, queueType)
 	if err != nil {
@@ -39,9 +47,23 @@ func SubscribeJSON[T any](
 				continue
 			}
 
-			handler(message)
-			if err := delivery.Ack(false); err != nil {
-				log.Printf("acknowledge message from queue %q: %v", queue.Name, err)
+			ackType := handler(message)
+			var ackErr error
+
+			switch ackType {
+			case Ack:
+				ackErr = delivery.Ack(false)
+			case NackRequeue:
+				ackErr = delivery.Nack(false, true)
+			case NackDiscard:
+				ackErr = delivery.Nack(false, false)
+			default:
+				log.Printf("unknown ack type %q for queue %q; rejecting message", ackType, queue.Name)
+				ackErr = delivery.Nack(false, false)
+			}
+
+			if ackErr != nil {
+				log.Printf("settle message from queue %q: %v", queue.Name, ackErr)
 			}
 		}
 	}()
