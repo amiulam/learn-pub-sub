@@ -28,17 +28,18 @@ func main() {
 		log.Fatalf("could not create channel: %v", err)
 	}
 
-	gameLogChan, _, err := pubsub.DeclareAndBind(
+	if err := pubsub.SubscribeGob(
 		conn,
 		routing.ExchangePerilTopic,
-		routing.GameLogSlug,
-		routing.GameLogSlug+".*",
+		routing.GameLogSlug,      // queue: game_logs
+		routing.GameLogSlug+".*", // binding key: game_logs.*
 		pubsub.Durable,
-	)
-	if err != nil {
-		log.Fatalf("could not set up game logs queue: %v", err)
+		handlerGameLog, // callback bertipe func(routing.GameLog) pubsub.AckType
+	); err != nil {
+		log.Fatalf("could not subscribe to game logs: %v", err)
 	}
-	defer gameLogChan.Close()
+
+	// pubsub.SubscribeGob()
 
 	for {
 		inputs := gamelogic.GetInput()
@@ -73,4 +74,15 @@ func main() {
 	}
 
 	fmt.Println("connection closed")
+}
+
+func handlerGameLog(gameLog routing.GameLog) pubsub.AckType {
+	defer fmt.Print("> ")
+
+	if err := gamelogic.WriteLog(gameLog); err != nil {
+		log.Printf("failed to write game log: %v", err)
+		return pubsub.NackRequeue
+	}
+
+	return pubsub.Ack
 }

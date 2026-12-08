@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/gamelogic"
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/pubsub"
@@ -65,7 +66,7 @@ func main() {
 		routing.WarRecognitionsPrefix,
 		routing.WarRecognitionsPrefix+".*",
 		pubsub.Durable,
-		handlerWar(gs),
+		handlerWar(gs, publishCh),
 	); err != nil {
 		log.Fatalf("could not subscribe to war messages: %v", err)
 	}
@@ -146,23 +147,41 @@ func handlerMove(gs *gamelogic.GameState, ch *amqp.Channel) func(gamelogic.ArmyM
 	}
 }
 
-func handlerWar(gs *gamelogic.GameState) func(gamelogic.RecognitionOfWar) pubsub.AckType {
+func handlerWar(gs *gamelogic.GameState, ch *amqp.Channel) func(gamelogic.RecognitionOfWar) pubsub.AckType {
 	return func(war gamelogic.RecognitionOfWar) pubsub.AckType {
 		defer fmt.Print("> ")
 
-		outcome, _, _ := gs.HandleWar(war)
+		outcome, winner, loser := gs.HandleWar(war)
+		var message string
 		switch outcome {
 		case gamelogic.WarOutcomeNotInvolved:
 			return pubsub.NackRequeue
 		case gamelogic.WarOutcomeNoUnits:
 			return pubsub.NackDiscard
-		case gamelogic.WarOutcomeOpponentWon,
-			gamelogic.WarOutcomeYouWon,
-			gamelogic.WarOutcomeDraw:
-			return pubsub.Ack
+		case gamelogic.WarOutcomeOpponentWon, gamelogic.WarOutcomeYouWon:
+			message = fmt.Sprintf("%s won a war against %s", winner, loser)
+		case gamelogic.WarOutcomeDraw:
+			message = fmt.Sprintf("A war between %s and %s resulted in a draw", winner, loser)
 		default:
-			fmt.Printf("unexpected war outcome: %v\n", outcome)
+			log.Printf("unexpected war outcome: %v", outcome)
 			return pubsub.NackDiscard
 		}
+
+		gameLog := routing.GameLog{
+			CurrentTime: time.Now(),
+			Message:     message,
+			Username:    war.Defender.Username,
+		}
+		if err := PublishGameLog(ch, gameLog); err != nil {
+			log.Printf("failed to publish game log: %v", err)
+			return pubsub.NackRequeue
+		}
+		return pubsub.Ack
+
 	}
+}
+
+func PublishGameLog(ch *amqp.Channel, gl routing.GameLog) error {
+	key := routing.GameLogSlug + "." + gl.Username
+	return pubsub.PublishGob(ch, routing.ExchangePerilTopic, key, gl)
 }
