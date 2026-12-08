@@ -31,15 +31,13 @@ func main() {
 	if err := pubsub.SubscribeGob(
 		conn,
 		routing.ExchangePerilTopic,
-		routing.GameLogSlug,      // queue: game_logs
-		routing.GameLogSlug+".*", // binding key: game_logs.*
+		routing.GameLogSlug,
+		routing.GameLogSlug+".*",
 		pubsub.Durable,
-		handlerGameLog, // callback bertipe func(routing.GameLog) pubsub.AckType
+		handlerGameLog,
 	); err != nil {
 		log.Fatalf("could not subscribe to game logs: %v", err)
 	}
-
-	// pubsub.SubscribeGob()
 
 	for {
 		inputs := gamelogic.GetInput()

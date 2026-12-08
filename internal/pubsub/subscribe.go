@@ -28,7 +28,12 @@ func subscribe[T any](
 	if err != nil {
 		return err
 	}
-
+	
+	err = ch.Qos(10, 0, false)
+	if err != nil {
+		return fmt.Errorf("cannot prefetch the queue %q: %w", queue.Name, err)
+	}
+	
 	deliveries, err := ch.Consume(queue.Name, "", false, false, false, false, nil)
 	if err != nil {
 		_ = ch.Close()
